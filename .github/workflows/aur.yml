@@ -1,0 +1,28 @@
+# Builds the Arch Linux package in a clean container and prints .SRCINFO,
+# before each update of https://aur.archlinux.org/packages/python-jourtempo
+name: aur-package
+on:
+  workflow_dispatch:
+permissions: read-all
+jobs:
+  makepkg:
+    runs-on: ubuntu-latest
+    container: archlinux:base-devel
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and check
+        run: |
+          pacman -Syu --noconfirm --needed python python-build python-installer python-setuptools python-wheel namcap
+          useradd -m builder
+          cp -r packaging/aur /home/builder/aur && chown -R builder /home/builder/aur
+          cd /home/builder/aur
+          su builder -c "makepkg --cleanbuild --noconfirm"
+          namcap PKGBUILD *.pkg.tar.zst || true
+          su builder -c "makepkg --printsrcinfo" > .SRCINFO
+          cat .SRCINFO
+          cp .SRCINFO "$GITHUB_WORKSPACE/packaging/aur/.SRCINFO"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: aur
+          path: packaging/aur/
+          include-hidden-files: true
