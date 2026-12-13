@@ -21,9 +21,12 @@ print(jourtempo.attribution())     # mention de source à afficher
 ```
 
 - Aucune dépendance (bibliothèque standard seulement), Python 3.9 et plus.
-- Les réponses restent en mémoire jusqu'à l'heure `perime_apres` donnée par l'API : la couleur ne change qu'une fois
-  par jour, inutile d'interroger plus souvent.
-- Le jour Tempo va de 6 h à 6 h : avant 6 h, « aujourd'hui » reste la couleur de la veille, comme sur la facture.
+- Les réponses restent en mémoire 15 minutes : appelez les fonctions aussi souvent que vous voulez.
+- « Aujourd'hui » et « demain » suivent la facture, à l'heure de Paris : Tempo va de 6 h à 6 h, la pointe d'un jour EJP
+  de 7 h à 1 h. À 3 h du matin, « aujourd'hui » reste donc la couleur de la veille.
+
+**Version 0.2.0** : deux corrections. La bascule se fait à 6 h (vers minuit auparavant), et un programme lancé la nuit voit
+bien la couleur annoncée le matin (la réponse restait en mémoire jusqu'au lendemain midi).
 
 **Réutilisation des données** : gratuite, à condition de citer la source (champ `attribution` de chaque réponse).
 Tous les champs sont décrits sur [jourtempo.fr/api](https://jourtempo.fr/api/).
