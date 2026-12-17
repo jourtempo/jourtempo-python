@@ -235,5 +235,40 @@ class Tests(unittest.TestCase):
             self.assertEqual(jourtempo.couleur_aujourdhui(), "rouge")
 
 
+    def test_echeances_hors_regle_commune(self):
+        """Même règle qu'en JavaScript : heure 00-23, au plus trois décimales (Python 3.14 acceptait 24:00)."""
+        for faux in ("2026-12-08T24:00:00Z", "2026-12-08T12:00:00.1234+01:00"):
+            jourtempo._cache.clear()
+            donnees = {**TEMPO, "perime_apres": faux}
+            with mock.patch("urllib.request.urlopen", side_effect=lambda r, timeout=0: FausseReponse(donnees)), \
+                    a("2026-12-07T08:00:00+01:00"):
+                self.assertEqual(jourtempo.couleur_aujourdhui(), "inconnu", faux)
+        jourtempo._cache.clear()
+        donnees = {**TEMPO, "perime_apres": "2026-12-08T12:00:00.250+01:00"}
+        with mock.patch("urllib.request.urlopen", side_effect=lambda r, timeout=0: FausseReponse(donnees)), \
+                a("2026-12-07T08:00:00+01:00"):
+            self.assertEqual(jourtempo.couleur_aujourdhui(), "rouge")
+
+    def test_json_avec_bom_ou_nan(self):
+        class Brut(FausseReponse):
+            def __init__(self, octets):
+                self._d = octets
+        bom = b"\xef\xbb\xbf" + json.dumps(TEMPO).encode()
+        nan = json.dumps({**TEMPO, "extra": 1}).replace("1}", "NaN}").encode()
+        for corps, attendu in ((bom, "rouge"), (nan, "inconnu")):
+            jourtempo._cache.clear()
+            with mock.patch("urllib.request.urlopen", side_effect=lambda r, timeout=0: Brut(corps)), \
+                    a("2026-12-07T08:00:00+01:00"):
+                self.assertEqual(jourtempo.couleur_aujourdhui(), attendu)
+
+    def test_compteur_borne_par_le_quota_et_couleur_inconnue(self):
+        donnees = {**TEMPO, "saison": {"compteurs": {"rouge": {"quota": 22, "restants": 999}}}}
+        with mock.patch("urllib.request.urlopen", side_effect=lambda r, timeout=0: FausseReponse(donnees)), \
+                a("2026-12-07T08:00:00+01:00"):
+            self.assertIsNone(jourtempo.jours_restants("rouge"))
+            self.assertIsNone(jourtempo.jours_restants([]))
+            self.assertIsNone(jourtempo.jours_restants("violet"))
+
+
 if __name__ == "__main__":
     unittest.main()

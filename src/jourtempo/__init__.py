@@ -38,7 +38,8 @@ _PAUSE = _dt.timedelta(minutes=1)  # jamais plus d'une lecture par minute et par
 _COULEURS = ("bleu", "blanc", "rouge")
 _ATTRIBUTION = "Données : RTE et EDF, via Jour Tempo (https://jourtempo.fr/api/)"
 # Date complète avec fuseau, comme l'écrit l'API : 2026-12-18T12:00:00+01:00
-_DATE_HEURE = _re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-](\d{2}):(\d{2}))")
+# (heures 00 à 23, minutes et secondes 00 à 59, au plus trois décimales : même règle que le paquet JavaScript)
+_DATE_HEURE = _re.compile(r"\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,3})?(?:Z|[+-](\d{2}):(\d{2}))")
 
 
 class JourTempoErreur(OSError):
@@ -96,10 +97,10 @@ def _lire(fichier: str, rafraichir: bool = False, delai: float = 15.0) -> dict:
     req = _urlreq.Request(BASE_URL + fichier, headers={"User-Agent": _UA, "Accept": "application/json"})
     try:
         with _urlreq.urlopen(req, timeout=delai) as reponse:
-            donnees = _json.loads(reponse.read().decode("utf-8"))
+            donnees = _json.loads(reponse.read().decode("utf-8-sig"), parse_constant=_refuser)
         if not isinstance(donnees, dict):
             raise ValueError("réponse inattendue")
-    except (OSError, ValueError, _http.HTTPException) as erreur:  # réseau, HTTP 403/500, délai, réponse tronquée, JSON
+    except (OSError, ValueError, RecursionError, _http.HTTPException) as erreur:  # réseau, HTTP, délai, tronqué, JSON
         with _verrou:
             entree = _cache.setdefault(fichier, {"donnees": None, "relire": maintenant, "echec": None})
             entree["echec"] = _maintenant()
@@ -121,6 +122,11 @@ def _lire(fichier: str, rafraichir: bool = False, delai: float = 15.0) -> dict:
             return ancienne
         _cache[fichier] = {"donnees": donnees, "relire": recu + _PAUSE, "echec": None}
         return donnees
+
+
+def _refuser(constante: str):
+    """NaN et Infinity ne sont pas du JSON standard : réponse illisible, comme en JavaScript."""
+    raise ValueError(f"constante JSON non standard : {constante}")
 
 
 def _limite(donnees: dict) -> _dt.datetime | None:
@@ -187,11 +193,18 @@ def couleur_demain() -> str:
 
 def jours_restants(couleur: str = "rouge") -> int | None:
     """Jours restants de ``couleur`` ('bleu', 'blanc' ou 'rouge') dans la saison Tempo en cours, None si inconnu."""
+    if couleur not in _COULEURS:
+        return None
     donnees, _ = _valide("tempo.json")
-    restants = _dict(_dict(_dict(_dict(donnees).get("saison")).get("compteurs")).get(couleur)).get("restants")
+    compteur = _dict(_dict(_dict(_dict(donnees).get("saison")).get("compteurs")).get(couleur))
+    restants, quota = compteur.get("restants"), compteur.get("quota")
     if isinstance(restants, float) and restants.is_integer():
         restants = int(restants)
-    return restants if isinstance(restants, int) and not isinstance(restants, bool) and restants >= 0 else None
+    if not isinstance(restants, int) or isinstance(restants, bool) or restants < 0:
+        return None
+    if isinstance(quota, (int, float)) and not isinstance(quota, bool) and restants > quota:
+        return None  # plus de jours restants que le quota de la saison : compteur faux
+    return restants
 
 
 def _ejp_jour(decalage: int) -> bool | None:
