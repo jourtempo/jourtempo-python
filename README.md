@@ -22,7 +22,7 @@ print(jourtempo.attribution())     # mention de source à afficher
 
 - Aucune dépendance (bibliothèque standard seulement), Python 3.9 et plus.
 - Les réponses restent en mémoire 15 minutes : appelez les fonctions aussi souvent que vous voulez. En panne, au plus
-  une nouvelle tentative par minute.
+  une nouvelle tentative par minute (`rafraichir=True` force une lecture, même pendant cette minute).
 - Source en panne, réponse illisible ou donnée périmée (`perime_apres` passé) : les fonctions rendent `'inconnu'` ou
   `None`, sans lever d'exception. Seules `tempo()`, `ejp()`, `pp()` et `attribution()` lèvent `JourTempoErreur` quand
   aucune réponse n'a encore pu être lue. Pour piloter un appareil, décidez ce qu'il fait quand la valeur est inconnue.

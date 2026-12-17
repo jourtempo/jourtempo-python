@@ -147,13 +147,72 @@ class Tests(unittest.TestCase):
             self.assertEqual(appel.call_count, 2)
 
     def test_compteur_et_pp_perimes_rendent_none(self):
-        pp_rouge = {**PP, "demain": {"date": "2026-12-08", "code": "pp"}, "calendrier": {"2026-12-08": "pp"}}
+        # Le 8 à 11 h, demain = le 9 : signal PP positif tant que la réponse est valable (jusqu'au 8 à midi).
+        pp_rouge = {**PP, "calendrier": {"2026-12-09": "pp"}}
         reponses = {"tempo.json": TEMPO, "pp.json": pp_rouge}
-        with mock.patch("urllib.request.urlopen",
-                        side_effect=lambda r, timeout=0: FausseReponse(reponses[r.full_url.split("/")[-1]])), \
-                a("2026-12-08T12:30:00+01:00"):
-            self.assertIsNone(jourtempo.jours_restants("rouge"))
-            self.assertIsNone(jourtempo.pp_demain())
+        lire = lambda r, timeout=0: FausseReponse(reponses[r.full_url.split("/")[-1]])  # noqa: E731
+        with mock.patch("urllib.request.urlopen", side_effect=lire):
+            with a("2026-12-08T11:00:00+01:00"):
+                self.assertIs(jourtempo.pp_demain(), True)
+                self.assertEqual(jourtempo.jours_restants("rouge"), 19)
+            with a("2026-12-08T12:30:00+01:00"):
+                self.assertIsNone(jourtempo.pp_demain())
+                self.assertIsNone(jourtempo.jours_restants("rouge"))
+
+    def test_reponse_tronquee_rend_inconnu(self):
+        import http.client
+        with mock.patch("urllib.request.urlopen", side_effect=http.client.IncompleteRead(b"{\"api", 19)), \
+                a("2026-12-07T08:00:00+01:00"):
+            self.assertEqual(jourtempo.couleur_aujourdhui(), "inconnu")
+            self.assertIsNone(jourtempo.ejp_demain())
+
+    def test_releve_des_l_echeance_sans_minute_d_attente(self):
+        """Lu à 11 h 59 min 50 s, le fichier expire à midi : à midi pile, une nouvelle réponse valable doit servir."""
+        vieux = {**TEMPO, "perime_apres": "2026-12-07T12:00:00+01:00"}
+        neuf = {**TEMPO, "perime_apres": "2026-12-08T12:00:00+01:00"}
+        with mock.patch("urllib.request.urlopen", side_effect=lambda r, timeout=0: FausseReponse(vieux)), \
+                a("2026-12-07T11:59:50+01:00"):
+            self.assertEqual(jourtempo.couleur_aujourdhui(), "rouge")
+        with mock.patch("urllib.request.urlopen", side_effect=lambda r, timeout=0: FausseReponse(neuf)), \
+                a("2026-12-07T12:00:01+01:00"):
+            self.assertEqual(jourtempo.couleur_aujourdhui(), "rouge")
+
+    def test_reponse_sans_echeance_retentee_apres_une_minute(self):
+        sans = {k: v for k, v in TEMPO.items() if k != "perime_apres"}
+        with mock.patch("urllib.request.urlopen", side_effect=lambda r, timeout=0: FausseReponse(sans)), \
+                a("2026-12-07T06:01:00+01:00"):
+            self.assertEqual(jourtempo.couleur_aujourdhui(), "inconnu")
+        with mock.patch("urllib.request.urlopen", side_effect=faux_urlopen), a("2026-12-07T06:02:00+01:00"):
+            self.assertEqual(jourtempo.couleur_aujourdhui(), "rouge")
+
+    def test_echeances_impossibles_refusees(self):
+        for faux in ("2027-02-30T12:00:00+01:00", "2026-12-08T12:00:00+01:60", "2026-12-08T12:00:00+0100", "demain"):
+            jourtempo._cache.clear()
+            donnees = {**TEMPO, "perime_apres": faux}
+            with mock.patch("urllib.request.urlopen", side_effect=lambda r, timeout=0: FausseReponse(donnees)), \
+                    a("2026-12-07T08:00:00+01:00"):
+                self.assertEqual(jourtempo.couleur_aujourdhui(), "inconnu", faux)
+
+    def test_structures_mal_formees_sans_exception(self):
+        cas = [({**TEMPO, "calendrier": [1]}, lambda: jourtempo.couleur_aujourdhui(), "rouge"),
+               ({**EJP, "jours": {"2026-12-07": True}}, lambda: jourtempo.ejp_aujourdhui(), False),
+               ({**PP, "calendrier": [1], "demain": {"date": "2026-12-08", "code": "pp"}}, lambda: jourtempo.pp_demain(), True),
+               ({**PP, "calendrier": {"2026-12-08": {"x": 1}}}, lambda: jourtempo.pp_demain(), None),
+               ({**PP, "calendrier": {"2026-12-08": ""}, "demain": {"date": "2026-12-08", "code": "pp"}},
+                lambda: jourtempo.pp_demain(), True)]
+        for donnees, appel, attendu in cas:
+            jourtempo._cache.clear()
+            with mock.patch("urllib.request.urlopen", side_effect=lambda r, timeout=0: FausseReponse(donnees)), \
+                    a("2026-12-07T08:00:00+01:00"):
+                self.assertEqual(appel(), attendu, donnees)
+
+    def test_compteur_entier_ecrit_en_decimal_et_attribution_absente(self):
+        donnees = {k: v for k, v in TEMPO.items() if k != "attribution"}
+        donnees["saison"] = {"compteurs": {"rouge": {"restants": 18.0}}}
+        with mock.patch("urllib.request.urlopen", side_effect=lambda r, timeout=0: FausseReponse(donnees)), \
+                a("2026-12-07T08:00:00+01:00"):
+            self.assertEqual(jourtempo.jours_restants("rouge"), 18)
+            self.assertIn("Jour Tempo", jourtempo.attribution())
 
     def test_pp_demain_juste_apres_minuit(self):
         """Le 8 à 0 h 05, le fichier montre encore le 7 : demain = le 9, pas le 8."""
