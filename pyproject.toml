@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "jourtempo"
-version = "0.2.0"
+version = "0.3.0"
 description = "Couleur Tempo EDF du jour et de demain, jours EJP et jours PP, depuis l'API gratuite et sans clé de Jour Tempo"
 readme = "README.md"
 requires-python = ">=3.9"

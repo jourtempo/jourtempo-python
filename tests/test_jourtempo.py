@@ -101,6 +101,80 @@ class Tests(unittest.TestCase):
             self.assertEqual(jourtempo.couleur_demain(), "inconnu")
             self.assertIs(jourtempo.ejp_aujourdhui(), None)
 
+    # --- Audit du 17/12/2026 : pannes, données périmées, PP de demain, priorité au calendrier ---
+
+    def test_panne_sans_memoire_rend_inconnu_sans_exception(self):
+        import urllib.error
+        pannes = (urllib.error.URLError("réseau coupé"),
+                  urllib.error.HTTPError(jourtempo.BASE_URL + "tempo.json", 500, "Erreur", {}, None), ValueError("JSON"))
+        for panne in pannes:
+            jourtempo._cache.clear()
+            with mock.patch("urllib.request.urlopen", side_effect=panne), a("2026-12-07T08:00:00+01:00"):
+                self.assertEqual(jourtempo.couleur_aujourdhui(), "inconnu", panne)
+                self.assertEqual(jourtempo.couleur_demain(), "inconnu", panne)
+                self.assertIsNone(jourtempo.ejp_aujourdhui(), panne)
+                self.assertIsNone(jourtempo.pp_demain(), panne)
+                self.assertIsNone(jourtempo.jours_restants("rouge"), panne)
+
+    def test_json_illisible_rend_inconnu(self):
+        class Illisible(FausseReponse):
+            def read(self):
+                return b"<html>maintenance</html>"
+        with mock.patch("urllib.request.urlopen", side_effect=lambda r, timeout=0: Illisible({})), \
+                a("2026-12-07T08:00:00+01:00"):
+            self.assertEqual(jourtempo.couleur_aujourdhui(), "inconnu")
+
+    def test_panne_apres_une_bonne_lecture_garde_la_reponse_valable(self):
+        with mock.patch("urllib.request.urlopen", side_effect=faux_urlopen), a("2026-12-07T08:00:00+01:00"):
+            self.assertEqual(jourtempo.couleur_aujourdhui(), "rouge")
+        import urllib.error
+        with mock.patch("urllib.request.urlopen", side_effect=urllib.error.URLError("coupé")), \
+                a("2026-12-07T09:00:00+01:00"):
+            self.assertEqual(jourtempo.couleur_aujourdhui(), "rouge")  # valable jusqu'au 8 à midi
+        with mock.patch("urllib.request.urlopen", side_effect=urllib.error.URLError("coupé")), \
+                a("2026-12-08T12:01:00+01:00"):
+            self.assertEqual(jourtempo.couleur_aujourdhui(), "inconnu")
+
+    def test_panne_pas_plus_d_une_lecture_par_minute(self):
+        import urllib.error
+        with mock.patch("urllib.request.urlopen", side_effect=urllib.error.URLError("coupé")) as appel:
+            for seconde in ("00", "10", "20", "50"):
+                with a(f"2026-12-07T08:00:{seconde}+01:00"):
+                    jourtempo.couleur_aujourdhui()
+            self.assertEqual(appel.call_count, 1)
+            with a("2026-12-07T08:01:05+01:00"):
+                jourtempo.couleur_aujourdhui()
+            self.assertEqual(appel.call_count, 2)
+
+    def test_compteur_et_pp_perimes_rendent_none(self):
+        pp_rouge = {**PP, "demain": {"date": "2026-12-08", "code": "pp"}, "calendrier": {"2026-12-08": "pp"}}
+        reponses = {"tempo.json": TEMPO, "pp.json": pp_rouge}
+        with mock.patch("urllib.request.urlopen",
+                        side_effect=lambda r, timeout=0: FausseReponse(reponses[r.full_url.split("/")[-1]])), \
+                a("2026-12-08T12:30:00+01:00"):
+            self.assertIsNone(jourtempo.jours_restants("rouge"))
+            self.assertIsNone(jourtempo.pp_demain())
+
+    def test_pp_demain_juste_apres_minuit(self):
+        """Le 8 à 0 h 05, le fichier montre encore le 7 : demain = le 9, pas le 8."""
+        nuit = {**PP, "aujourdhui": {"date": "2026-12-07", "code": "pp"}, "demain": {"date": "2026-12-08", "code": "pp"},
+                "calendrier": {"2026-12-07": "pp", "2026-12-08": "pp", "2026-12-09": "non-pp"}}
+        with mock.patch("urllib.request.urlopen", side_effect=lambda r, timeout=0: FausseReponse(nuit)), \
+                a("2026-12-08T00:05:00+01:00"):
+            self.assertIs(jourtempo.pp_demain(), False)
+
+    def test_sans_date_de_validite_rien_n_est_garanti(self):
+        sans = {k: v for k, v in TEMPO.items() if k != "perime_apres"}
+        with mock.patch("urllib.request.urlopen", side_effect=lambda r, timeout=0: FausseReponse(sans)), \
+                a("2026-12-07T08:00:00+01:00"):
+            self.assertEqual(jourtempo.couleur_aujourdhui(), "inconnu")
+
+    def test_le_calendrier_passe_avant_un_bloc_contradictoire(self):
+        faux = {**TEMPO, "aujourdhui": {"date": "2026-12-07", "code": "bleu"}}
+        with mock.patch("urllib.request.urlopen", side_effect=lambda r, timeout=0: FausseReponse(faux)), \
+                a("2026-12-07T08:00:00+01:00"):
+            self.assertEqual(jourtempo.couleur_aujourdhui(), "rouge")
+
 
 if __name__ == "__main__":
     unittest.main()
